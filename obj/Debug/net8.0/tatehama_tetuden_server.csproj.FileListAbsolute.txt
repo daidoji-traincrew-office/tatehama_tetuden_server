@@ -1,0 +1,14 @@
+C:\Users\user\source\repos\tatehama_tetuden_server\bin\Debug\net8.0\tatehama_tetuden_server.exe
+C:\Users\user\source\repos\tatehama_tetuden_server\bin\Debug\net8.0\tatehama_tetuden_server.deps.json
+C:\Users\user\source\repos\tatehama_tetuden_server\bin\Debug\net8.0\tatehama_tetuden_server.runtimeconfig.json
+C:\Users\user\source\repos\tatehama_tetuden_server\bin\Debug\net8.0\tatehama_tetuden_server.dll
+C:\Users\user\source\repos\tatehama_tetuden_server\bin\Debug\net8.0\tatehama_tetuden_server.pdb
+C:\Users\user\source\repos\tatehama_tetuden_server\obj\Debug\net8.0\tatehama_tetuden_server.GeneratedMSBuildEditorConfig.editorconfig
+C:\Users\user\source\repos\tatehama_tetuden_server\obj\Debug\net8.0\tatehama_tetuden_server.AssemblyInfoInputs.cache
+C:\Users\user\source\repos\tatehama_tetuden_server\obj\Debug\net8.0\tatehama_tetuden_server.AssemblyInfo.cs
+C:\Users\user\source\repos\tatehama_tetuden_server\obj\Debug\net8.0\tatehama_tetuden_server.csproj.CoreCompileInputs.cache
+C:\Users\user\source\repos\tatehama_tetuden_server\obj\Debug\net8.0\tatehama_tetuden_server.dll
+C:\Users\user\source\repos\tatehama_tetuden_server\obj\Debug\net8.0\refint\tatehama_tetuden_server.dll
+C:\Users\user\source\repos\tatehama_tetuden_server\obj\Debug\net8.0\tatehama_tetuden_server.pdb
+C:\Users\user\source\repos\tatehama_tetuden_server\obj\Debug\net8.0\tatehama_tetuden_server.genruntimeconfig.cache
+C:\Users\user\source\repos\tatehama_tetuden_server\obj\Debug\net8.0\ref\tatehama_tetuden_server.dll
