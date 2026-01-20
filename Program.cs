@@ -1,10 +1,13 @@
 ﻿using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http.Connections;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using System.Net;
 using System;
+using RailwayPhoneServer;
+using RailwayPhoneServer.Services;
 
 namespace RailwayPhoneServer
 {
@@ -12,32 +15,40 @@ namespace RailwayPhoneServer
     {
         public static void Main(string[] args)
         {
-            // Webアプリケーションビルダーの作成
             var builder = WebApplication.CreateBuilder(args);
 
-            // SignalRサービスの追加
             builder.Services.AddSignalR();
+            builder.Services.AddGrpc();
 
-            // Kestrelサーバーの設定 (ポート8888で待受)
             builder.WebHost.ConfigureKestrel(options =>
             {
-                // IPv4の全インターフェース (0.0.0.0) でリッスン
-                options.Listen(IPAddress.Any, 8888);
+                // --- 1. SignalR用 (HTTP/1.1) ---
+                options.Listen(IPAddress.Any, 8888, listenOptions =>
+                {
+                    listenOptions.Protocols = HttpProtocols.Http1;
+                });
+
+                // --- 2. gRPC音声用 (HTTP/2) ---
+                options.Listen(IPAddress.Any, 8889, listenOptions =>
+                {
+                    listenOptions.Protocols = HttpProtocols.Http2;
+                });
             });
 
             var app = builder.Build();
 
-            // SignalR Hubのエンドポイントマッピング
             app.MapHub<PhoneHub>("/phoneHub", options => {
-                // WebSocketを強制使用 (HTTPポーリングによる遅延を排除)
                 options.Transports = HttpTransportType.WebSockets;
             });
 
+            app.MapGrpcService<VoiceService>();
+
             Console.WriteLine("=============================================");
-            Console.WriteLine("   館浜電鉄 鉄道電話交換装置 (SignalR Server)   ");
+            Console.WriteLine("   館浜電鉄 鉄道電話交換装置 (SignalR + gRPC)   ");
             Console.WriteLine("=============================================");
-            Console.WriteLine($"[稼働開始] ポート: 8888 / プロトコル: WebSocket");
-            Console.WriteLine($"[状態] クライアントからの接続を待機中...");
+            Console.WriteLine($"[稼働] SignalR (制御): TCP 8888");
+            Console.WriteLine($"[稼働] gRPC    (音声): TCP 8889");
+            Console.WriteLine($"[状態] 接続待機中...");
 
             app.Run();
         }

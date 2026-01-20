@@ -26,3 +26,12 @@ C:\Users\user\source\repos\tatehama_tetuden_server\obj\Debug\net8.0\staticwebass
 C:\Users\user\source\repos\tatehama_tetuden_server\obj\Debug\net8.0\staticwebassets.build.endpoints.json
 C:\Users\user\source\repos\tatehama_tetuden_server\obj\Debug\net8.0\swae.build.ex.cache
 C:\Users\user\source\repos\tatehama_tetuden_server\obj\Debug\net8.0\staticwebassets.upToDateCheck.txt
+C:\Users\user\source\repos\tatehama_tetuden_server\bin\Debug\net8.0\Google.Protobuf.dll
+C:\Users\user\source\repos\tatehama_tetuden_server\bin\Debug\net8.0\Grpc.AspNetCore.Server.dll
+C:\Users\user\source\repos\tatehama_tetuden_server\bin\Debug\net8.0\Grpc.AspNetCore.Server.ClientFactory.dll
+C:\Users\user\source\repos\tatehama_tetuden_server\bin\Debug\net8.0\Grpc.Core.Api.dll
+C:\Users\user\source\repos\tatehama_tetuden_server\bin\Debug\net8.0\Grpc.Net.Client.dll
+C:\Users\user\source\repos\tatehama_tetuden_server\bin\Debug\net8.0\Grpc.Net.ClientFactory.dll
+C:\Users\user\source\repos\tatehama_tetuden_server\bin\Debug\net8.0\Grpc.Net.Common.dll
+C:\Users\user\source\repos\tatehama_tetuden_server\obj\Debug\net8.0\tatehama_tetuden_server.csproj.AssemblyReference.cache
+C:\Users\user\source\repos\tatehama_tetuden_server\obj\Debug\net8.0\tatehama.37CD977E.Up2Date
