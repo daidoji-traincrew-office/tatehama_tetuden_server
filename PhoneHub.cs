@@ -4,7 +4,7 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using System;
 using System.Linq;
-using System.Text.Json; // 追加
+using System.Text.Json;
 
 namespace RailwayPhoneServer
 {
@@ -16,6 +16,8 @@ namespace RailwayPhoneServer
             public string CallerConnectionId;
             public string TargetNumber;
             public string TargetConnectionId;
+            public int TotalTargets;
+            public HashSet<string> BusyIds;
         }
 
         private static ConcurrentDictionary<string, CallSession> _activeCalls = new ConcurrentDictionary<string, CallSession>();
@@ -53,17 +55,21 @@ namespace RailwayPhoneServer
 
             if (_activeCalls.ContainsKey(callerId)) _activeCalls.TryRemove(callerId, out _);
 
-            if (_groupMembers.ContainsKey(targetNumber) && _groupMembers[targetNumber].Count > 0)
+            if (_groupMembers.TryGetValue(targetNumber, out var members) && members.Count > 0)
             {
+                int targetCount;
+                lock (members) targetCount = members.Count;
+
                 var session = new CallSession
                 {
                     CallerNumber = callerNumber,
                     CallerConnectionId = callerId,
-                    TargetNumber = targetNumber
+                    TargetNumber = targetNumber,
+                    TotalTargets = targetCount,
+                    BusyIds = new HashSet<string>()
                 };
                 _activeCalls[callerId] = session;
 
-                // ★重要: グループ全員に「誰(ID)からの着信か」を伝える
                 await Clients.Group(targetNumber).SendAsync("ReceiveMessage", JsonSerializer.Serialize(new
                 {
                     type = "INCOMING",
@@ -90,15 +96,12 @@ namespace RailwayPhoneServer
             session.TargetConnectionId = responderId;
             Console.WriteLine($"[Answer] {session.CallerNumber} -> {session.TargetNumber} (Resp: {responderId})");
 
-            // 発信者へ: 応答通知
             await Clients.Client(session.CallerConnectionId).SendAsync("ReceiveMessage", JsonSerializer.Serialize(new
             {
                 type = "ANSWERED",
                 responder_id = responderId
             }));
 
-            // ★重要: 他の着信端末へ「キャンセル(鳴動停止)」を送るが、
-            // 「どの発信者(caller_id)の件がキャンセルになったか」を明記する
             await Clients.GroupExcept(session.TargetNumber, new[] { responderId }).SendAsync("ReceiveMessage", JsonSerializer.Serialize(new
             {
                 type = "CANCEL",
@@ -106,27 +109,33 @@ namespace RailwayPhoneServer
             }));
         }
 
+        // ★このメソッドがないと着信拒否は動きません
+        public async Task Reject(string callerConnectionId)
+        {
+            if (_activeCalls.TryRemove(callerConnectionId, out var session))
+            {
+                Console.WriteLine($"[Reject] Target refused call from {session.CallerNumber}");
+                await Clients.Client(callerConnectionId).SendAsync("ReceiveMessage", JsonSerializer.Serialize(new
+                {
+                    type = "REJECT",
+                    from_id = Context.ConnectionId
+                }));
+            }
+        }
+
         public async Task Hangup(string targetConnectionId)
         {
             string myId = Context.ConnectionId;
 
-            // 自分が発信者の場合
             if (_activeCalls.TryRemove(myId, out var session))
             {
-                // 相手が決まっていればその人へ、決まってなければグループ全体へ「切断」を送る
-                // ★重要: from_id を付けて「私からの電話は終わり」と伝える
                 if (session.TargetConnectionId != null)
-                {
                     await Clients.Client(session.TargetConnectionId).SendAsync("ReceiveMessage", JsonSerializer.Serialize(new { type = "HANGUP", from_id = myId }));
-                }
                 else
-                {
                     await Clients.Group(session.TargetNumber).SendAsync("ReceiveMessage", JsonSerializer.Serialize(new { type = "HANGUP", from_id = myId }));
-                }
                 return;
             }
 
-            // 自分が着信者の場合 (通話中)
             var targetSession = _activeCalls.Values.FirstOrDefault(s => s.TargetConnectionId == myId);
             if (targetSession != null)
             {
@@ -137,8 +146,21 @@ namespace RailwayPhoneServer
 
         public async Task Busy(string callerConnectionId)
         {
-            // 発信者にBusy通知
-            await Clients.Client(callerConnectionId).SendAsync("ReceiveMessage", JsonSerializer.Serialize(new { type = "BUSY", from_id = Context.ConnectionId }));
+            if (_activeCalls.TryGetValue(callerConnectionId, out var session))
+            {
+                bool allBusy = false;
+                lock (session)
+                {
+                    session.BusyIds.Add(Context.ConnectionId);
+                    if (session.BusyIds.Count >= session.TotalTargets) allBusy = true;
+                }
+
+                if (allBusy)
+                {
+                    _activeCalls.TryRemove(callerConnectionId, out _);
+                    await Clients.Client(callerConnectionId).SendAsync("ReceiveMessage", JsonSerializer.Serialize(new { type = "BUSY", from_id = Context.ConnectionId }));
+                }
+            }
         }
 
         public async Task Hold(string targetId) => await Clients.Client(targetId).SendAsync("ReceiveMessage", JsonSerializer.Serialize(new { type = "HOLD_REQUEST", from_id = Context.ConnectionId }));
@@ -149,7 +171,6 @@ namespace RailwayPhoneServer
             string connId = Context.ConnectionId;
             _connectionToNumber.TryRemove(connId, out _);
 
-            // 切断時も同様に処理
             if (_activeCalls.TryRemove(connId, out var session))
             {
                 if (session.TargetConnectionId != null)
