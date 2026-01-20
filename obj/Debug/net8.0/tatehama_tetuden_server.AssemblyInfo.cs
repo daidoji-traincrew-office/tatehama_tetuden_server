@@ -14,7 +14,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("tatehama_tetuden_server")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+62101551459b148dd4cfde2a1dbb29cc6cf90712")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+cb0ec39e0216c67efbe3d5d5d7e23893584fefde")]
 [assembly: System.Reflection.AssemblyProductAttribute("tatehama_tetuden_server")]
 [assembly: System.Reflection.AssemblyTitleAttribute("tatehama_tetuden_server")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

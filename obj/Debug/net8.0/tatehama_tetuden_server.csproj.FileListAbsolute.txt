@@ -13,3 +13,16 @@ C:\Users\user\source\repos\tatehama_tetuden_server\obj\Debug\net8.0\tatehama_tet
 C:\Users\user\source\repos\tatehama_tetuden_server\obj\Debug\net8.0\tatehama_tetuden_server.genruntimeconfig.cache
 C:\Users\user\source\repos\tatehama_tetuden_server\obj\Debug\net8.0\ref\tatehama_tetuden_server.dll
 C:\Users\user\source\repos\tatehama_tetuden_server\obj\Debug\net8.0\tatehama_tetuden_server.sourcelink.json
+C:\Users\user\source\repos\tatehama_tetuden_server\bin\Debug\net8.0\tatehama_tetuden_server.staticwebassets.endpoints.json
+C:\Users\user\source\repos\tatehama_tetuden_server\obj\Debug\net8.0\rpswa.dswa.cache.json
+C:\Users\user\source\repos\tatehama_tetuden_server\obj\Debug\net8.0\tatehama_tetuden_server.MvcApplicationPartsAssemblyInfo.cache
+C:\Users\user\source\repos\tatehama_tetuden_server\obj\Debug\net8.0\rjimswa.dswa.cache.json
+C:\Users\user\source\repos\tatehama_tetuden_server\obj\Debug\net8.0\rjsmrazor.dswa.cache.json
+C:\Users\user\source\repos\tatehama_tetuden_server\obj\Debug\net8.0\rjsmcshtml.dswa.cache.json
+C:\Users\user\source\repos\tatehama_tetuden_server\obj\Debug\net8.0\scopedcss\bundle\tatehama_tetuden_server.styles.css
+C:\Users\user\source\repos\tatehama_tetuden_server\obj\Debug\net8.0\staticwebassets.build.json
+C:\Users\user\source\repos\tatehama_tetuden_server\obj\Debug\net8.0\staticwebassets.build.json.cache
+C:\Users\user\source\repos\tatehama_tetuden_server\obj\Debug\net8.0\staticwebassets.development.json
+C:\Users\user\source\repos\tatehama_tetuden_server\obj\Debug\net8.0\staticwebassets.build.endpoints.json
+C:\Users\user\source\repos\tatehama_tetuden_server\obj\Debug\net8.0\swae.build.ex.cache
+C:\Users\user\source\repos\tatehama_tetuden_server\obj\Debug\net8.0\staticwebassets.upToDateCheck.txt

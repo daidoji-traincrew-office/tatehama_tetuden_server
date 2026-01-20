@@ -1,276 +1,256 @@
-﻿using System.Collections.Concurrent;
+﻿using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http.Connections;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using System.Collections.Concurrent;
 using System.Net;
-using System.Net.Sockets;
-using System.Text;
 using System.Text.Json;
 
-namespace RailwayPhoneServer
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddSignalR();
+builder.WebHost.ConfigureKestrel(options => { options.Listen(IPAddress.Any, 8888); });
+
+var app = builder.Build();
+
+app.MapHub<PhoneHub>("/phoneHub", options => {
+    options.Transports = HttpTransportType.WebSockets;
+});
+
+Console.WriteLine("[SignalR交換機] 稼働開始 (ID管理強化版)...");
+app.Run();
+
+public class PhoneHub : Hub
 {
-    class Program
+    // ★CallSessionに「発信者の接続ID」を追加し、権利をロックする
+    class CallSession
     {
-        const int PORT = 8888;
+        public string CallerNumber;       // 発信者番号
+        public string CallerConnectionId; // ★重要: 発信者の固有ID (これで乗っ取りを防ぐ)
 
-        static ConcurrentDictionary<string, List<ClientHandler>> _phoneBook
-            = new ConcurrentDictionary<string, List<ClientHandler>>();
+        public string TargetNumber;       // 着信者番号
+        public int TotalTargets;
+        public int BusyResponses;
+        public HashSet<string> BusyConnectionIds = new HashSet<string>();
+    }
 
-        static ConcurrentDictionary<string, CallSession> _activeCalls
-            = new ConcurrentDictionary<string, CallSession>();
+    // 通話セッション (Key: 発信者番号)
+    private static ConcurrentDictionary<string, CallSession> _activeCalls = new ConcurrentDictionary<string, CallSession>();
 
-        class CallSession
+    // 接続ID -> 電話番号 の逆引き
+    private static ConcurrentDictionary<string, string> _connectionToNumber = new ConcurrentDictionary<string, string>();
+
+    // 電話番号 -> 接続IDリスト (グループ)
+    private static ConcurrentDictionary<string, HashSet<string>> _groupMembers = new ConcurrentDictionary<string, HashSet<string>>();
+
+    private async Task SendJson(IClientProxy client, object data)
+    {
+        string json = JsonSerializer.Serialize(data);
+        await client.SendAsync("ReceiveMessage", json);
+    }
+
+    // --- 1. ログイン (ID管理) ---
+    public async Task Login(string myNumber)
+    {
+        string connId = Context.ConnectionId;
+
+        // 以前の登録があれば削除 (自局変更時の対応)
+        if (_connectionToNumber.ContainsKey(connId))
         {
-            public string TargetNumber;   // ★追加: 誰宛の電話だったか
-            public int TotalTargets;
-            public int BusyResponses;
-            public HashSet<string> BusyConnectionIds = new HashSet<string>();
+            string oldNumber = _connectionToNumber[connId];
+            if (oldNumber != myNumber)
+            {
+                await Groups.RemoveFromGroupAsync(connId, oldNumber);
+                if (_groupMembers.ContainsKey(oldNumber))
+                {
+                    lock (_groupMembers[oldNumber]) { _groupMembers[oldNumber].Remove(connId); }
+                }
+            }
         }
 
-        static void Main(string[] args)
-        {
-            TcpListener server = new TcpListener(IPAddress.Any, PORT);
-            server.Start();
-            Console.WriteLine($"[交換機] 稼働開始 port:{PORT}...");
+        // 新しい登録
+        await Groups.AddToGroupAsync(connId, myNumber);
+        _connectionToNumber[connId] = myNumber;
 
-            while (true)
+        _groupMembers.AddOrUpdate(myNumber,
+            new HashSet<string> { connId },
+            (k, v) => { lock (v) { v.Add(connId); } return v; });
+
+        Console.WriteLine($"[ログイン] {myNumber} (ID: {connId})");
+    }
+
+    // --- 2. 発信 (所有権の確立) ---
+    public async Task Call(string targetNumber, string myUdpPort)
+    {
+        string callerId = Context.ConnectionId;
+
+        // ログインしていない場合は弾く
+        if (!_connectionToNumber.ContainsKey(callerId)) return;
+
+        string callerNumber = _connectionToNumber[callerId];
+        string callerIp = GetRemoteIp();
+
+        Console.WriteLine($"[発信] {callerNumber}(ID:{callerId}) -> {targetNumber}");
+
+        // 既に自分が通話中ならリセット
+        if (_activeCalls.ContainsKey(callerNumber)) _activeCalls.TryRemove(callerNumber, out _);
+
+        if (_groupMembers.ContainsKey(targetNumber) && _groupMembers[targetNumber].Count > 0)
+        {
+            // セッション作成 (ここでIDを記録してロックする)
+            var session = new CallSession
             {
-                TcpClient client = server.AcceptTcpClient();
-                var handler = new ClientHandler(client);
-                new Thread(handler.Run).Start();
+                CallerNumber = callerNumber,
+                CallerConnectionId = callerId, // ★所有者確定
+                TargetNumber = targetNumber,
+                TotalTargets = _groupMembers[targetNumber].Count,
+                BusyResponses = 0
+            };
+            _activeCalls[callerNumber] = session;
+
+            await SendJson(Clients.Group(targetNumber), new
+            {
+                type = "INCOMING",
+                from = callerNumber,
+                from_ip = callerIp,
+                udp_port = myUdpPort
+            });
+        }
+        else
+        {
+            await SendJson(Clients.Caller, new { type = "BUSY", from = targetNumber });
+        }
+    }
+
+    // --- 3. 応答 ---
+    public async Task Answer(string targetNumber, string myUdpPort)
+    {
+        string responderId = Context.ConnectionId;
+        if (!_connectionToNumber.ContainsKey(responderId)) return;
+
+        string responderNumber = _connectionToNumber[responderId];
+        string responderIp = GetRemoteIp();
+
+        Console.WriteLine($"[応答] {responderNumber} -> {targetNumber}");
+
+        // セッション情報を削除 (通話成立)
+        _activeCalls.TryRemove(targetNumber, out _);
+
+        await SendJson(Clients.Group(targetNumber), new
+        {
+            type = "ANSWERED",
+            from = responderNumber,
+            from_ip = responderIp,
+            udp_port = myUdpPort
+        });
+
+        // 他の端末にキャンセル通知
+        await SendJson(Clients.GroupExcept(responderNumber, new[] { responderId }), new { type = "CANCEL", from = "" });
+    }
+
+    // --- 4. 切断 (乗っ取り防止) ---
+    public async Task Hangup(string targetNumber)
+    {
+        string requesterId = Context.ConnectionId;
+        string myNumber = _connectionToNumber.ContainsKey(requesterId) ? _connectionToNumber[requesterId] : "";
+
+        // パターンA: 自分が「発信者」として通話セッションを持っている場合
+        if (_activeCalls.ContainsKey(myNumber))
+        {
+            var session = _activeCalls[myNumber];
+
+            // ★重要: セッション作成時のIDと、今の操作者のIDが一致するか？
+            if (session.CallerConnectionId == requesterId)
+            {
+                _activeCalls.TryRemove(myNumber, out _);
+                await SendJson(Clients.Group(targetNumber), new { type = "HANGUP", from = myNumber });
+                return;
+            }
+            else
+            {
+                Console.WriteLine($"[警告] 乗っ取りの可能性: {myNumber} を名乗る別ID({requesterId})からの切断要求を拒否");
+                return;
             }
         }
 
-        public class ClientHandler
+        // パターンB: 通話が成立した後、または着信側の操作
+        // ここでは「相手のグループ」に対して切断信号を送る
+        // 本来は成立後の通話ID管理も必要だが、簡易的に「名乗っている番号」を含めて送信し、クライアント側でフィルタする
+        await SendJson(Clients.Group(targetNumber), new
         {
-            private TcpClient _client;
-            private NetworkStream _stream;
-            public string PhoneNumber { get; private set; } = string.Empty;
-            public string RemoteIP { get; private set; } = string.Empty;
-            public string ConnectionId { get; private set; }
+            type = "HANGUP",
+            from = myNumber
+        });
+    }
 
-            public ClientHandler(TcpClient client)
+    // --- 5. 話し中 ---
+    public async Task Busy(string callerNumber)
+    {
+        if (_activeCalls.ContainsKey(callerNumber))
+        {
+            var session = _activeCalls[callerNumber];
+            lock (session)
             {
-                _client = client;
-                ConnectionId = Guid.NewGuid().ToString();
-                if (client.Client.RemoteEndPoint is IPEndPoint endPoint)
+                if (session.BusyConnectionIds.Add(Context.ConnectionId))
                 {
-                    RemoteIP = endPoint.Address.ToString();
-                    if (RemoteIP == "::1") RemoteIP = "127.0.0.1";
-                }
-            }
-
-            public void Run()
-            {
-                _stream = _client.GetStream();
-                byte[] buffer = new byte[4096];
-                try
-                {
-                    while (true)
+                    session.BusyResponses++;
+                    if (session.BusyResponses >= session.TotalTargets)
                     {
-                        int bytesRead = _stream.Read(buffer, 0, buffer.Length);
-                        if (bytesRead == 0) break;
-
-                        string json = Encoding.UTF8.GetString(buffer, 0, bytesRead);
-                        ProcessMessage(json);
+                        _activeCalls.TryRemove(callerNumber, out _);
+                        _ = SendJson(Clients.Client(session.CallerConnectionId), new { type = "BUSY", from = session.TargetNumber });
                     }
                 }
-                catch { }
-                finally { Cleanup(); }
-            }
-
-            private void ProcessMessage(string json)
-            {
-                try
-                {
-                    var data = JsonSerializer.Deserialize<Dictionary<string, string>>(json);
-                    if (data == null || !data.ContainsKey("type")) return;
-
-                    string type = data["type"];
-                    Console.WriteLine($"[受信] {PhoneNumber}({RemoteIP}): {type}");
-
-                    switch (type)
-                    {
-                        case "LOGIN":
-                            if (!string.IsNullOrEmpty(PhoneNumber)) Unregister();
-                            HandleLogin(data["number"]);
-                            break;
-
-                        case "CALL":
-                            HandleCall(data["target"], data.ContainsKey("udp_port") ? data["udp_port"] : "0");
-                            break;
-
-                        case "BUSY":
-                            // target は「発信者の番号」が入ってくる
-                            HandleBusyAggregation(data["target"]);
-                            break;
-
-                        case "ANSWER":
-                            ClearCallSession(data["target"]);
-                            HandleForward(data["target"], "ANSWERED", data.ContainsKey("udp_port") ? data["udp_port"] : "0");
-                            NotifyGroupMembers(this.PhoneNumber, "CANCEL", excludeSelf: true);
-                            break;
-
-                        case "HANGUP":
-                            ClearCallSession(this.PhoneNumber);
-                            HandleForward(data["target"], "HANGUP", "0");
-                            break;
-
-                        case "HOLD":
-                            HandleForward(data["target"], "HOLD_REQUEST", "0");
-                            break;
-
-                        case "RESUME":
-                            HandleForward(data["target"], "RESUME_REQUEST", "0");
-                            break;
-                    }
-                }
-                catch (Exception ex) { Console.WriteLine($"エラー: {ex.Message}"); }
-            }
-
-            private void HandleLogin(string number)
-            {
-                this.PhoneNumber = number;
-                _phoneBook.AddOrUpdate(number,
-                    new List<ClientHandler> { this },
-                    (key, list) => { lock (list) { list.Add(this); } return list; });
-                Console.WriteLine($"[ログイン] {number} (現在: {_phoneBook[number].Count}台)");
-            }
-
-            private void HandleCall(string targetNumber, string myUdpPort)
-            {
-                if (_phoneBook.ContainsKey(targetNumber))
-                {
-                    var targets = _phoneBook[targetNumber];
-
-                    // ★修正: Sessionにターゲット番号を記録
-                    var session = new CallSession
-                    {
-                        TargetNumber = targetNumber,
-                        TotalTargets = targets.Count,
-                        BusyResponses = 0
-                    };
-                    _activeCalls[this.PhoneNumber] = session;
-
-                    foreach (var target in targets)
-                    {
-                        target.SendMessage(new
-                        {
-                            type = "INCOMING",
-                            from = this.PhoneNumber,
-                            from_ip = this.RemoteIP,
-                            udp_port = myUdpPort
-                        });
-                    }
-                }
-                else
-                {
-                    // 相手がいない場合は即BUSY
-                    // ★ここも修正: fromを付けて返す
-                    SendMessage(new { type = "BUSY", from = targetNumber });
-                }
-            }
-
-            private void HandleBusyAggregation(string callerNumber)
-            {
-                if (_activeCalls.ContainsKey(callerNumber))
-                {
-                    var session = _activeCalls[callerNumber];
-                    lock (session)
-                    {
-                        if (session.BusyConnectionIds.Add(this.ConnectionId))
-                        {
-                            session.BusyResponses++;
-                            Console.WriteLine($"[集計] {callerNumber} へのBUSY: {session.BusyResponses}/{session.TotalTargets}");
-
-                            if (session.BusyResponses >= session.TotalTargets)
-                            {
-                                _activeCalls.TryRemove(callerNumber, out _);
-                                if (_phoneBook.ContainsKey(callerNumber))
-                                {
-                                    foreach (var caller in _phoneBook[callerNumber])
-                                    {
-                                        // ★修正: 誰が話し中なのか(from)を付与して送る
-                                        caller.SendMessage(new
-                                        {
-                                            type = "BUSY",
-                                            from = session.TargetNumber
-                                        });
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            private void ClearCallSession(string callerNumber)
-            {
-                if (_activeCalls.ContainsKey(callerNumber))
-                {
-                    _activeCalls.TryRemove(callerNumber, out _);
-                }
-            }
-
-            private void HandleForward(string targetNumber, string messageType, string myUdpPort)
-            {
-                if (_phoneBook.ContainsKey(targetNumber))
-                {
-                    foreach (var target in _phoneBook[targetNumber])
-                    {
-                        target.SendMessage(new
-                        {
-                            type = messageType,
-                            from = this.PhoneNumber,
-                            from_ip = this.RemoteIP,
-                            udp_port = myUdpPort
-                        });
-                    }
-                }
-            }
-
-            private void NotifyGroupMembers(string number, string messageType, bool excludeSelf)
-            {
-                if (_phoneBook.ContainsKey(number))
-                {
-                    var members = _phoneBook[number];
-                    foreach (var member in members)
-                    {
-                        if (excludeSelf && member.ConnectionId == this.ConnectionId) continue;
-                        member.SendMessage(new { type = messageType });
-                    }
-                }
-            }
-
-            private void Unregister()
-            {
-                if (!string.IsNullOrEmpty(PhoneNumber) && _phoneBook.ContainsKey(PhoneNumber))
-                {
-                    var list = _phoneBook[PhoneNumber];
-                    lock (list)
-                    {
-                        list.Remove(this);
-                        Console.WriteLine($"[変更/削除] {PhoneNumber} から端末が削除されました。");
-                        if (list.Count == 0) _phoneBook.TryRemove(PhoneNumber, out _);
-                    }
-                }
-            }
-
-            public void SendMessage(object obj)
-            {
-                if (_client == null || !_client.Connected) return;
-                try
-                {
-                    string json = JsonSerializer.Serialize(obj);
-                    byte[] bytes = Encoding.UTF8.GetBytes(json);
-                    _stream.Write(bytes, 0, bytes.Length);
-                }
-                catch { }
-            }
-
-            private void Cleanup()
-            {
-                Unregister();
-                Console.WriteLine($"[切断] {RemoteIP}");
-                _client.Close();
             }
         }
+    }
+
+    // ... (Hold, Resume は既存通りでOK) ...
+    public async Task Hold(string targetNumber)
+    {
+        string myNumber = _connectionToNumber[Context.ConnectionId];
+        await SendJson(Clients.Group(targetNumber), new { type = "HOLD_REQUEST", from = myNumber });
+    }
+
+    public async Task Resume(string targetNumber)
+    {
+        string myNumber = _connectionToNumber[Context.ConnectionId];
+        await SendJson(Clients.Group(targetNumber), new { type = "RESUME_REQUEST", from = myNumber });
+    }
+
+    public override async Task OnDisconnectedAsync(Exception? exception)
+    {
+        string connId = Context.ConnectionId;
+        if (_connectionToNumber.TryRemove(connId, out string number))
+        {
+            if (_groupMembers.ContainsKey(number))
+            {
+                lock (_groupMembers[number]) { _groupMembers[number].Remove(connId); }
+            }
+
+            // 自分が発信中のセッションがあれば破棄
+            if (_activeCalls.ContainsKey(number))
+            {
+                var session = _activeCalls[number];
+                if (session.CallerConnectionId == connId)
+                {
+                    _activeCalls.TryRemove(number, out _);
+                    // 相手に通話終了を通知
+                    await SendJson(Clients.Group(session.TargetNumber), new { type = "HANGUP", from = number });
+                }
+            }
+
+            Console.WriteLine($"[切断] {number} (ID: {connId})");
+        }
+        await base.OnDisconnectedAsync(exception);
+    }
+
+    private string GetRemoteIp()
+    {
+        var ip = Context.GetHttpContext()?.Connection?.RemoteIpAddress;
+        if (ip == null) return "127.0.0.1";
+        if (ip.IsIPv4MappedToIPv6) return ip.MapToIPv4().ToString();
+        if (ip.ToString() == "::1") return "127.0.0.1";
+        return ip.ToString();
     }
 }
